@@ -6,7 +6,7 @@ hash-to-curve only for G2).
 
 Protocol, for issuer secret key x and public key pk = x*G1:
 
-    holder:   H = hash_to_G2(m)                  m = random 32-byte nonce
+    holder:   H = hash_to_G2(m)                  m = token message (see token.py)
               r <- random scalar
               B = r*H                            sent to the issuer
     issuer:   (checks the holder's ID out of band)
@@ -49,9 +49,6 @@ from py_ecc.optimized_bls12_381 import (
 
 # Domain separation tag (RFC 9380 section 3.1): a hash used only for this protocol.
 DST = b"ANON-AGE-AUTH-V01-CS01-with-BLS12381G2_XMD:SHA-256_SSWU_RO_"
-
-NONCE_LEN = 32
-
 
 def _random_scalar() -> int:
     """Uniform scalar in [1, q-1]."""
@@ -106,17 +103,15 @@ class IssuerKey:
 class BlindingState:
     """What the holder keeps between sending a request and finishing the token. Never sent anywhere."""
 
-    nonce: bytes
+    message: bytes
     r: int
 
 
-def blind(nonce: bytes = None):
-    """Start a token request. Returns (state to keep, blinded point to send)."""
-    if nonce is None:
-        nonce = secrets.token_bytes(NONCE_LEN)
+def blind(message: bytes):
+    """Start a signing request. Returns (state to keep, blinded point to send)."""
     r = _random_scalar()
-    blinded = multiply(_hash_message(nonce), r)
-    return BlindingState(nonce, r), G2_to_signature(blinded)
+    blinded = multiply(_hash_message(message), r)
+    return BlindingState(message, r), G2_to_signature(blinded)
 
 
 def unblind(state: BlindingState, blind_sig: bytes, issuer_pk: bytes) -> bytes:
@@ -129,7 +124,7 @@ def unblind(state: BlindingState, blind_sig: bytes, issuer_pk: bytes) -> bytes:
     _check_g2(point)
     r_inv = pow(state.r, -1, curve_order)
     sig = G2_to_signature(multiply(point, r_inv))
-    if not verify(issuer_pk, state.nonce, sig):
+    if not verify(issuer_pk, state.message, sig):
         raise ValueError("issuer returned an invalid signature")
     return sig
 
@@ -137,7 +132,7 @@ def unblind(state: BlindingState, blind_sig: bytes, issuer_pk: bytes) -> bytes:
 # ---------------------------------------------------------------- verifier
 
 
-def verify(issuer_pk: bytes, nonce: bytes, signature: bytes) -> bool:
+def verify(issuer_pk: bytes, message: bytes, signature: bytes) -> bool:
     """Check e(S, G1) == e(H(m), pk), computed as one product e(S, -G1) * e(H, pk) == 1."""
     try:
         pk = pubkey_to_G1(issuer_pk)
@@ -147,7 +142,7 @@ def verify(issuer_pk: bytes, nonce: bytes, signature: bytes) -> bool:
         _check_g2(sig)
     except (ValueError, AssertionError):
         return False
-    h = _hash_message(nonce)
+    h = _hash_message(message)
     product = pairing(sig, neg(G1), final_exponentiate=False) * pairing(
         h, pk, final_exponentiate=False
     )

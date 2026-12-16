@@ -14,9 +14,9 @@ def issuer():
 
 @pytest.fixture(scope="module")
 def token(issuer):
-    state, blinded = blind()
+    state, blinded = blind(secrets.token_bytes(32))
     sig = unblind(state, issuer.sign_blinded(blinded), issuer.public)
-    return state.nonce, sig
+    return state.message, sig
 
 
 def test_round_trip(issuer, token):
@@ -44,16 +44,16 @@ def test_same_nonce_blinds_differently():
 
 def test_blinded_point_is_not_the_final_signature(issuer, token):
     # What the issuer saw (blinded point and its blind signature) never equals what is spent.
-    state, blinded = blind()
+    state, blinded = blind(secrets.token_bytes(32))
     blind_sig = issuer.sign_blinded(blinded)
     sig = unblind(state, blind_sig, issuer.public)
-    assert sig != blind_sig and verify(issuer.public, state.nonce, sig)
+    assert sig != blind_sig and verify(issuer.public, state.message, sig)
 
 
 def test_unblind_detects_wrong_issuer_key(issuer):
     # A cheating issuer signing with a different key (a tagging attack) is caught by the holder.
     rogue = IssuerKey.generate()
-    state, blinded = blind()
+    state, blinded = blind(secrets.token_bytes(32))
     with pytest.raises(ValueError):
         unblind(state, rogue.sign_blinded(blinded), issuer.public)
 
