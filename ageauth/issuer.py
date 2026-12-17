@@ -2,6 +2,7 @@
 
 Endpoints
     GET  /keys     public key directory: {"2026-12": "<hex pk>", ...}
+    GET  /params   {"batch_size": N}
     POST /enroll   {"user_id", "password", "birthdate": "YYYY-MM-DD"}   (the stand-in for an ID check)
     POST /issue    {"user_id", "password", "epoch", "blinded": [hex, ...]}  -> {"signatures": [hex, ...]}
 
@@ -29,15 +30,10 @@ from datetime import date, datetime, timezone
 from flask import Flask, jsonify, request
 
 from .blind_bls import IssuerKey
-from .token import TokenFormatError, check_epoch, current_epoch
+from .token import TokenFormatError, check_epoch, current_epoch, next_epoch
 
 BATCH_SIZE = 30
 ADULT_AGE = 18
-
-
-def next_epoch(epoch: str) -> str:
-    year, month = map(int, epoch.split("-"))
-    return "%04d-%02d" % (year + month // 12, month % 12 + 1)
 
 
 def age_on(birthdate: date, day: date) -> int:
@@ -118,6 +114,10 @@ def create_app(state_dir: str = "state/issuer", today=None, batch_size: int = BA
             for e in (epoch, next_epoch(epoch)):  # publish next month's key early so wallets can refresh ahead
                 state.key_for(e)
             return jsonify({e: k.public.hex() for e, k in sorted(state.keys.items())})
+
+    @app.get("/params")
+    def params():
+        return jsonify(batch_size=batch_size)
 
     @app.post("/enroll")
     def enroll():

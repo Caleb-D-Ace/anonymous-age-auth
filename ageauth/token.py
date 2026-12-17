@@ -56,6 +56,11 @@ def current_epoch(now: datetime = None) -> str:
     return now.strftime("%Y-%m")
 
 
+def next_epoch(epoch: str) -> str:
+    year, month = map(int, check_epoch(epoch).split("-"))
+    return "%04d-%02d" % (year + month // 12, month % 12 + 1)
+
+
 def token_message(epoch: str, nonce: bytes) -> bytes:
     """The exact bytes that get blind-signed: version || epoch || nonce (fixed lengths, so no ambiguity)."""
     check_epoch(epoch)

@@ -61,6 +61,25 @@ Claude also corrected a claim in the README draft: monthly epochs alone don't de
 
 **Tests:** 43 passing (core 8, token 17, services 18).
 
+## 2026-12-16: Test setup
+
+- ❌ **Claude's test runs hid a configuration problem.** Claude always ran `python -m pytest`, which adds the current folder to Python's import path. Plain `pytest`, which is what VS Code runs, couldn't `import ageauth`, and VS Code was also using the system Python without `py_ecc`. The human found it while trying to run tests in the editor. Fixed with `pytest.ini` (`pythonpath = .`) and a workspace `.vscode/settings.json` that points at the venv. *Lesson: "the tests pass" depends on how they're run. AI checks in its own environment can miss what a human sees.*
+
+## 2026-12-16: Holder wallet
+
+**Wallet** (`ageauth/wallet.py`, command line: `enroll`, `refresh`, `list`, `spend`, `token`). Decisions:
+- **Nonces and blinding factors never leave the wallet;** the issuer only sees blinded points.
+- **Each token is deleted *before* it's sent.** If the send fails, the token is lost, but it's never reused. A reused token would let two sites link the visits. Privacy is chosen over convenience here.
+- **Key pinning:** the first key seen for an epoch is pinned, and any later change aborts the refresh.
+- **Cross-checking keys** (`--mirror URL`): the wallet compares the issuer's `/keys` with what a verifier says it trusts (new verifier endpoint `GET /issuer-keys`). This is how a user detects a *tagging attack*, where the issuer shows them a special key. The verifier has to be on the honest side for this to work, so it's a simple stand-in for a public transparency log.
+- **Every issued signature is checked during unblinding.** An issuer that signs with a key other than the published one is caught at refresh, before any token is stored (tested with a fake "tagging issuer").
+- **Refresh fetches the current and next month in one run.** On the 1st of the month the wallet already holds that month's tokens, which separates issuance time from spending time.
+- The wallet file is written `0600`, because tokens are bearer credentials.
+
+**Live run** (real servers, command-line wallet): enroll → refresh (30 + 30 tokens) → spend accepted → the same token replayed with curl gets `409 token already used` → a minor is refused for both months. All 56 tests pass.
+
+⚠️ **Performance:** a refresh of 60 tokens took about 50 s, roughly 0.8 s per token in pure-Python `py_ecc`. Most of that is G2 subgroup checks (scalar multiplication by the 255-bit group order) and one pairing check per token during unblinding. Options: a smaller batch size; *batch verification* (check a random linear combination of all signatures with one pairing equation); or a C library like `blst`, which does pairings in about 1 ms. It's acceptable for a demo.
+
 ## Side discussions (for the report's background section)
 
 - **EC vs. RSA:** elliptic curves aren't "more secure" than RSA. They reach the same security with much smaller keys (256 vs. 3072 bits at ~128-bit security), because the best known attacks on good curves are generic, while RSA faces faster-than-brute-force factoring algorithms.
@@ -77,6 +96,7 @@ Claude also corrected a claim in the README draft: monthly epochs alone don't de
 - Issuer account compromise lets an attacker get that account's monthly batch.
 - Each verification costs a pairing, so the verifier can be overloaded with tokens that look valid but carry bad signatures. Needs rate limiting.
 - Issuer secret keys are stored as plain JSON in `state/issuer/`. Real deployments would use an HSM.
+- Refreshing is slow in pure Python (~0.8 s per token); fine for the demo, not for production.
 - An account gets exactly one batch per epoch. If the wallet loses its tokens mid-month, the user waits until next month.
 
 ## Future work / ideas

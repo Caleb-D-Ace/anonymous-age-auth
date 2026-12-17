@@ -2,6 +2,7 @@
 
 Endpoints
     GET  /          the gate: a form to paste a token
+    GET  /issuer-keys   the issuer keys this site trusts, so wallets can check they were given the same ones
     POST /enter     token in form field "token", or JSON {"token": ...}
                     -> 200 with the restricted page, or 4xx with the reason
 
@@ -29,7 +30,7 @@ from datetime import datetime, timezone
 
 from flask import Flask, jsonify, request
 
-from .token import Token, TokenFormatError, current_epoch
+from .token import Token, TokenFormatError, current_epoch, next_epoch
 
 
 class IssuerKeyDirectory:
@@ -129,6 +130,12 @@ def create_app(key_source, state_dir: str = "state/verifier", now=None) -> Flask
     @app.get("/")
     def gate():
         return PAGE.format(title="Age-restricted site", body=GATE.format(message=""))
+
+    @app.get("/issuer-keys")
+    def issuer_keys():
+        epoch = current_epoch(now())
+        found = {e: key_source(e) for e in (epoch, next_epoch(epoch))}
+        return jsonify({e: pk.hex() for e, pk in found.items() if pk is not None})
 
     @app.post("/enter")
     def enter():
