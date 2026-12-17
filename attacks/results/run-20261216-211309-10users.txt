@@ -1,0 +1,200 @@
+Attack suite run 20261216-211309 (collusion: 10 users, seed 465)
+
+========================================================================
+ATTACK 1: replay (spend one token many times)
+========================================================================
+
+--- Sequential replay
+    ✔ same token twice
+        expected: 200 then 409
+        observed: 200 then 409 (token already used)
+
+--- Concurrent replay: 20 copies reaching the spent set at the same instant
+    ✔ real verifier (SQLite primary key)
+        expected: exactly 1 accepted
+        observed: 1 accepted, 19 rejected as already used
+
+--- Control: naive check-then-add spent set (SHOULD let copies through)
+    ✔ control, naive verifier
+        expected: more than 1 accepted (race condition)
+        observed: 20 of 20 accepted
+
+--- Conclusion
+    The real spent set accepts each token exactly once, even under a concurrent burst, because
+    the database enforces uniqueness in one atomic INSERT. The naive version shows the race
+    this prevents. (Spending at a *different* site is a separate limitation; see limitations.py.)
+
+========================================================================
+ATTACK 2: forgery (make or alter tokens; attack the issuer key)
+========================================================================
+
+--- Baseline
+    ✔ a real token
+        expected: accepted
+        observed: 200
+
+--- Claim A: making or altering tokens (all should be rejected)
+    ✔ random 96 bytes as the signature
+        expected: rejected (invalid signature)
+        observed: 403 invalid signature
+    ✔ a random valid curve point as the signature
+        expected: rejected (invalid signature)
+        observed: 403 invalid signature
+    ✔ the identity point as the signature
+        expected: rejected (invalid signature)
+        observed: 403 invalid signature
+    ✔ a real token with one nonce bit flipped
+        expected: rejected (invalid signature)
+        observed: 403 invalid signature
+    ✔ a real signature on a new nonce
+        expected: rejected (invalid signature)
+        observed: 403 invalid signature
+    ✔ relabel the epoch to 2027-01 (checked with both months' keys)
+        expected: invalid under both keys
+        observed: valid under Jan key: False, under Dec key: False
+    ✔ a real December token used in January
+        expected: rejected (expired)
+        observed: 403 token is for 2026-12, but it's 2027-01
+    ✔ a real token from a different issuer
+        expected: rejected (invalid signature)
+        observed: 403 invalid signature
+
+--- Claim A, algebraic: BLS signatures add up, but the sum isn't a token
+    e(S1+S2, G1) == e(H1+H2, pk)? True: the sum IS a signature, on the point H1+H2...
+    ...but no message hashes to H1+H2 (hash-to-curve is one-way), so it can't be presented.
+    ✔ S1+S2 presented with nonce 1
+        expected: rejected (invalid signature)
+        observed: 403 invalid signature
+    ✔ 2*S1 presented with nonce 1
+        expected: rejected (invalid signature)
+        observed: 403 invalid signature
+
+--- Claim B: small-subgroup attack on the issuer
+    ✔ real issuer: batch containing a point of order 13
+        expected: rejected (not in prime-order subgroup)
+        observed: 400 invalid blinded point: point is not in the prime-order subgroup
+
+--- Control: an issuer WITHOUT the subgroup check (SHOULD leak its key)
+    Sent points of order 13, 23, 2713, 11953; brute-forced each response.
+    ✔ control, unchecked issuer: recover x mod 9696118211 (~34 bits)
+        expected: recovered value == true key mod 9696118211
+        observed: recovered 4815036489, true 4815036489
+    Adding the next factor (262069) would give ~52 bits. The other ~200 bits stay out of reach
+    of brute force, so the key isn't fully broken here, but any leak of secret-key bits is a
+    critical bug (on curves with smoother cofactors, the same attack recovers the whole key).
+
+--- Conclusion
+    Every attempt to make, change, combine or move a token was rejected. The subgroup check
+    stops an attack that, without it, really extracts part of the issuer's secret key.
+
+========================================================================
+ATTACK 3: tagging (issuer singles out one user with a special key)
+========================================================================
+    4 ordinary users and 1 target; everyone spends 3 tokens at a colluding verifier.
+
+--- Control: no mirror check (the attack SHOULD work)
+    ✔ control, target identified without a mirror
+        expected: all 3 of the target's visits flagged, no one else
+        observed: 3 target visits flagged, 0 other users flagged
+
+--- Defense: wallet compares keys with an independent public directory (--mirror)
+    ✔ target's refresh aborted
+        expected: KeyConsistencyError
+        observed: issuer showed us a different 2026-12 key than directory sees: possible tagging attack
+    ✔ no visits identified
+        expected: 0 flagged
+        observed: 0 flagged
+
+--- Variant: issuer publishes the normal key but signs with the tag key
+    ✔ caught while unblinding (no mirror needed)
+        expected: WalletError: signature doesn't verify
+        observed: issuer returned a signature that doesn't verify under its published 2026-12 key
+
+--- Variant: issuer switches to a tag key after the target already pinned the real one
+    ✔ caught by key pinning
+        expected: KeyConsistencyError: key changed
+        observed: issuer changed its 2026-12 key since we last saw it
+
+--- Limitation: the 'mirror' is the colluding verifier, and it lies (the attack SHOULD work)
+    ✔ limitation, lying mirror: target identified
+        expected: target identified (defense needs an honest, independent directory)
+        observed: 3 target visits flagged
+
+--- Conclusion
+    Without a consistency check, a malicious issuer can tag a user and a colluding verifier
+    identifies every visit. Comparing keys with an independent directory, pinning keys, and
+    checking each signature at unblind time each stop a version of the attack. The check is
+    only as good as the directory: real systems use public, append-only transparency logs.
+
+========================================================================
+ATTACK 4: issuer + verifier collusion (linkability)
+========================================================================
+    10 users, batch of 5, 3 spends each = 30 spent tokens; chance = 1/10 = 10.0%
+    Adversary holds: full issuer log, full verifier log, and the issuer's secret key.
+
+--- Real system (blinding on)
+    ✔ exact match
+        expected: ≈ chance (10.0%)
+        observed: 10.0% (exactly chance: no candidate was ever ruled out)
+    ✔ small-r search (k ≤ 64)
+        expected: ≈ chance (10.0%)
+        observed: 10.0% (exactly chance: no candidate was ever ruled out)
+    ✔ issuance order
+        expected: ≈ chance (10.0%)
+        observed: 6.7% (95% CI 1.8%–21.3%)
+    ✔ timing, batched refresh (simulated times)
+        expected: ≈ chance (10.0%)
+        observed: 10.0% (95% CI 3.5%–25.6%)
+
+--- Controls: defenses turned off (these attacks SHOULD succeed)
+    Control: no blinding (wallet uses r = 1), 10 users
+    ✔ control, no blinding: exact match
+        expected: 100% (linking detected)
+        observed: 100.0%
+    ✔ control, no blinding: small-r search
+        expected: 100% (linking detected)
+        observed: 100.0%
+    Control: no batching (refresh seconds before each visit), using the main run's tokens
+    ✔ control, on-demand refresh: timing
+        expected: ≈100% (linking detected)
+        observed: 100.0%
+
+--- Conclusion
+    With blinding and batched refresh, every strategy scored at chance level, even with the
+    issuer's secret key. The controls show the same strategies link tokens when blinding or
+    batching is removed, so the experiment can detect linking when it exists.
+
+========================================================================
+LIMITATIONS: attacks the design does NOT stop (these SHOULD succeed)
+========================================================================
+
+--- 1. Token lending
+    The minor's own refresh: {'2026-12': 'refused: not 18+ on 2026-12-16'}
+    ✔ limitation: a minor uses a lent token
+        expected: accepted (the verifier can't tell who holds it)
+        observed: 200 ok
+
+--- 2. Cross-site reuse of a copied token
+    ✔ limitation: one token at 3 different sites
+        expected: accepted at each site once
+        observed: statuses [200, 200, 200]
+    ✔ ...but still only once per site
+        expected: 409 on a second use at site 1
+        observed: 409
+
+--- Conclusion
+    Both work as expected: tokens are bearer credentials, and spent sets are per site.
+    These are stated limitations in the report, with the mitigations and their privacy costs.
+
+========================================================================
+SUMMARY
+========================================================================
+suite             passed   total     time
+1 replay               3       3      28s
+2 forgery             13      13      22s
+3 tagging              6       6      85s
+4 collusion            7       7     124s
+5 limitations          3       3       6s
+
+ALL CHECKS PASSED
+(A pass means the defense held, or, for controls and limitations, that the attack worked as expected.)
