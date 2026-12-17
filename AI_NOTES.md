@@ -87,6 +87,27 @@ Claude also corrected a claim in the README draft: monthly epochs alone don't de
 - **Small privacy cost:** someone who turns 18 mid-month refreshes at an unusual time, so their first refresh happens in a small anonymity set. It happens once, and the issuer already knows the birthday.
 - The human first proposed "issue only if today is the birth date." Claude read that as "on or after the 18th birthday" and generalized it to cover tokens fetched early.
 
+## 2026-12-16: Attack scripts (`attacks/`)
+
+**What they show:** not proofs (those come from the literature) but evidence that (1) the *implementation* enforces each claim, and (2) each attack is real: every defense is also tested with a **control** where the defense is turned off and the attack must succeed. A "defense held" result without a control could just mean the attack was broken. Agreed with the human before any code was written.
+
+| Script | Claim | Control / limitation |
+|---|---|---|
+| `replay.py` | a token is accepted once, even with 20 simultaneous copies | naive check-then-add set lets 20/20 through |
+| `forgery.py` | no making, altering, combining, relabeling or moving tokens; issuer rejects small-subgroup points | issuer without the subgroup check leaks 34 bits of its secret key, recovered for real |
+| `tagging.py` | mirror check, key pinning and unblind checks stop a special per-user key | no mirror: target identified 3/3; a lying "mirror" also fails |
+| `collusion.py` | with both logs and the issuer's secret key, linking is no better than chance (1/N) | no blinding → 100%; on-demand refresh → timing links 100% |
+| `limitations.py` | — | token lending and cross-site reuse succeed (stated limitations) |
+
+`python -m attacks.run_all [--users 30]` runs everything and saves the output to `attacks/results/`.
+
+**Mistakes and catches:**
+- ❌ **The replay control failed the first time** (the naive set let only 1/20 through). Claude had predicted the race would show up. It measured *why* before changing anything: in one Python process, the CPU-bound pairing check runs one thread at a time (the GIL), so requests reached the spent set spread over ~3 s, and only arrivals within the 50 ms window could race (a 1–2/20 coin flip). Fix: a barrier that releases requests together right before the spent-set step, applied to **both** the real and the naive set so the comparison is fair. It models parallel worker processes. Result: real 1/20, naive 20/20, deterministic. *Lesson: when a control fails, find out why; don't just turn up the sleep until it passes.*
+- ❌ **Infinite loop in the small-subgroup attack:** Claude's first `point_of_order(p)` multiplied a random point by `n/p`. For p = 13 and 23, p² divides the group order and that part of the group isn't cyclic, so `n/p` sends *every* point to the identity and the retry loop never ends. The first run hung for 10+ minutes (made worse because Python buffered the output, so there was nothing to look at). Fix: remove all factors of p from n, then multiply by p until one more step would reach the identity.
+- ⚠️ **Overclaim corrected:** the first wording implied the 34-bit leak seriously endangered the key. With about 200 bits still unknown it doesn't. The honest statement: any leak of secret-key bits is a critical bug, and on curves with smoother cofactors the same attack recovers the whole key.
+- ⚠️ **Statistics:** order and timing are point guesses judged by a 95% interval, so a correct system fails that check about 1 run in 20. The default seed is fixed (465) for reproducible output, and the script says to rerun with another seed on a failure. Exact-match and small-r strategies return candidate *sets*, scored as P(true user), and come out at *exactly* 1/N: no candidate was ever ruled out.
+- **Timestamps in the timing strategy are simulated** (the in-process run issues first and spends later, so real log times mean nothing). The output says so.
+
 ## Side discussions (for the report's background section)
 
 - **EC vs. RSA:** elliptic curves aren't "more secure" than RSA. They reach the same security with much smaller keys (256 vs. 3072 bits at ~128-bit security), because the best known attacks on good curves are generic, while RSA faces faster-than-brute-force factoring algorithms.
