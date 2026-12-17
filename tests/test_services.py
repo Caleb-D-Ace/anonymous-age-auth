@@ -87,11 +87,29 @@ def test_minor_refused(issuer, keys):
     assert get_tokens(issuer, keys, user="kid")[0].status_code == 403
 
 
-def test_turns_18_mid_month_gets_next_month(issuer, keys):
-    # Born 2008-12-20: 18 on the 20th, so not 18 on Dec 1 but 18 on Jan 1.
+def test_turned_18_earlier_this_month_gets_this_month(issuer, keys):
+    # Today is 2026-12-16. Born 2008-12-02: turned 18 two weeks ago, so December tokens are fine.
+    enroll(issuer, "bday", "2008-12-02")
+    assert get_tokens(issuer, keys, user="bday")[0].status_code == 200
+
+
+def test_turns_18_later_this_month(tmp_path):
+    # Born 2008-12-20. Refused on the 16th, allowed from the 20th; January can be fetched early either way.
+    day = {"today": date(2026, 12, 16)}
+    app = issuer_mod.create_app(str(tmp_path / "issuer"), today=lambda: day["today"], batch_size=BATCH)
+    issuer = app.test_client()
+    keys = {e: bytes.fromhex(pk) for e, pk in issuer.get("/keys").get_json().items()}
     enroll(issuer, "bday", "2008-12-20")
     assert get_tokens(issuer, keys, user="bday")[0].status_code == 403
     assert get_tokens(issuer, keys, user="bday", epoch="2027-01")[0].status_code == 200
+    day["today"] = date(2026, 12, 20)
+    assert get_tokens(issuer, keys, user="bday")[0].status_code == 200
+
+
+def test_turns_18_next_month_after_the_first(issuer, keys):
+    # Born 2009-01-05: still 17 on Jan 1, so January can't be fetched early.
+    enroll(issuer, "jan", "2009-01-05")
+    assert get_tokens(issuer, keys, user="jan", epoch="2027-01")[0].status_code == 403
 
 
 def test_wrong_password(issuer, keys):

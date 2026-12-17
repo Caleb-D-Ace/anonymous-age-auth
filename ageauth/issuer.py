@@ -7,7 +7,8 @@ Endpoints
     POST /issue    {"user_id", "password", "epoch", "blinded": [hex, ...]}  -> {"signatures": [hex, ...]}
 
 Rules for /issue
-    * the account must belong to someone who is 18+ on the first day of the epoch
+    * the account holder must be 18+ on max(today, first day of the epoch): tokens can only be
+      spent after they're issued and inside their epoch, so that's the earliest moment one can be used
     * the epoch must be the current or the next month (the wallet may fetch early)
     * exactly BATCH_SIZE blinded points, so the batch size doesn't reveal how much someone browses
     * one batch per account per epoch
@@ -160,9 +161,10 @@ def create_app(state_dir: str = "state/issuer", today=None, batch_size: int = BA
         if epoch not in (now, next_epoch(now)):
             return error("can only issue for %s or %s" % (now, next_epoch(now)))
 
-        epoch_start = date(*map(int, epoch.split("-")), 1)
-        if age_on(date.fromisoformat(account["birthdate"]), epoch_start) < ADULT_AGE:
-            return error("not %d+ on %s" % (ADULT_AGE, epoch_start), 403)
+        # Earliest day any of these tokens could be spent: today for this month, the 1st for next month.
+        first_use = max(today(), date(*map(int, epoch.split("-")), 1))
+        if age_on(date.fromisoformat(account["birthdate"]), first_use) < ADULT_AGE:
+            return error("not %d+ on %s" % (ADULT_AGE, first_use), 403)
 
         blinded = body.get("blinded")
         if not isinstance(blinded, list) or len(blinded) != batch_size:

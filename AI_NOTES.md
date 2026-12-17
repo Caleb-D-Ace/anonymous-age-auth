@@ -44,7 +44,7 @@ Claude also corrected a claim in the README draft: monthly epochs alone don't de
 
 **Issuer** (`ageauth/issuer.py`, Flask, port 5001): `/keys`, `/enroll`, `/issue`. Decisions:
 - **Enroll once, refresh monthly** through an account login (see above). The "ID check" is a typed birthdate; no real IDs.
-- **Adult check on the first day of the epoch,** not today. Someone who turns 18 on Dec 20 gets January tokens, not December ones. Otherwise December tokens issued on the 21st would be held by a person who was 17 for part of that epoch. A simple, clear rule.
+- ~~**Adult check on the first day of the epoch.**~~ *Replaced; see the age rule fix below.*
 - **Current and next epoch only.** Next month's key is published early so wallets can refresh before the month changes.
 - **Exactly N blinded points per batch, one batch per epoch.** A batch with any invalid point is rejected whole, and the account *doesn't* use up its epoch, so an honest client with a bug isn't locked out for the month.
 - **Equal work for unknown users:** login runs the same PBKDF2 hash even when the account doesn't exist, so response time doesn't reveal which accounts exist.
@@ -79,6 +79,13 @@ Claude also corrected a claim in the README draft: monthly epochs alone don't de
 **Live run** (real servers, command-line wallet): enroll → refresh (30 + 30 tokens) → spend accepted → the same token replayed with curl gets `409 token already used` → a minor is refused for both months. All 56 tests pass.
 
 ⚠️ **Performance:** a refresh of 60 tokens took about 50 s, roughly 0.8 s per token in pure-Python `py_ecc`. Most of that is G2 subgroup checks (scalar multiplication by the 255-bit group order) and one pairing check per token during unblinding. Options: a smaller batch size; *batch verification* (check a random linear combination of all signatures with one pairing equation); or a C library like `blst`, which does pairings in about 1 ms. It's acceptable for a demo.
+
+## 2026-12-16: Age rule fix (flaw caught by the human)
+
+- ❌ **Claude's original rule, "18+ on the first day of the epoch," locked out new adults.** Someone turning 18 on Dec 2 couldn't get December tokens at all. Claude had framed this as a deliberate, "simple, clear" rule; the human pointed out it's a real usability problem. *An example of AI presenting a flaw as a design choice.*
+- **Fix: the holder must be 18+ on `max(today, first day of the epoch)`.** A token can only be spent after it's issued and inside its epoch, so this is the earliest moment it could be used. Current month: check today. Next month (fetched early): check the 1st. It uses the birthdate stored at enrollment, so no new ID check is needed. The wallet already retries refused months on its next refresh.
+- **Small privacy cost:** someone who turns 18 mid-month refreshes at an unusual time, so their first refresh happens in a small anonymity set. It happens once, and the issuer already knows the birthday.
+- The human first proposed "issue only if today is the birth date." Claude read that as "on or after the 18th birthday" and generalized it to cover tokens fetched early.
 
 ## Side discussions (for the report's background section)
 
