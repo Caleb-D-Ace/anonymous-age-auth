@@ -129,8 +129,11 @@ class Wallet:
         self.save()
         return pinned
 
-    def refresh(self, issuer: Http, password: str, mirrors=()) -> dict:
-        """Fetch a batch for this month and next month if we haven't yet. Returns {epoch: result}."""
+    def refresh(self, issuer: Http, password: str, mirrors=(), include_next: bool = True) -> dict:
+        """Fetch a batch for this month (and next month, unless include_next=False) if we haven't yet.
+
+        Returns {epoch: result}.
+        """
         if not self.data["user_id"]:
             raise WalletError("not enrolled")
         keys = self.check_keys(issuer, mirrors)
@@ -141,7 +144,7 @@ class Wallet:
 
         results = {}
         epoch = current_epoch(self.now())
-        for e in (epoch, next_epoch(epoch)):
+        for e in (epoch, next_epoch(epoch)) if include_next else (epoch,):
             if e in self.data["issued"]:
                 results[e] = "already have"
                 continue

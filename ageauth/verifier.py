@@ -93,11 +93,15 @@ The site learns only that the token is valid; it can't tell who you are.</p>
 <p><button>Enter</button></p></form>"""
 
 
-def create_app(key_source, state_dir: str = "state/verifier", now=None) -> Flask:
-    """`key_source(epoch) -> pk bytes or None`: an IssuerKeyDirectory, or a dict lookup in tests."""
+def create_app(key_source, state_dir: str = "state/verifier", now=None, spent=None) -> Flask:
+    """`key_source(epoch) -> pk bytes or None`: an IssuerKeyDirectory, or a dict lookup in tests.
+
+    `spent` replaces the spent set (anything with add(spend_id, epoch) -> bool); the replay
+    attack script uses it to swap in a deliberately broken one as a control.
+    """
     os.makedirs(state_dir, exist_ok=True)
     now = now or (lambda: datetime.now(timezone.utc))
-    spent = SpentSet(os.path.join(state_dir, "spent.sqlite"))
+    spent = spent or SpentSet(os.path.join(state_dir, "spent.sqlite"))
     log_path = os.path.join(state_dir, "verifier_log.jsonl")
     app = Flask(__name__)
 
